@@ -27,3 +27,42 @@ Manage your Caddy Webserver and Static Website Deployments from a simple GUI.
   - Updates every 3 minutes
 - Small widget to show the status of the caddy service
 
+## Caddyfile Snippet - Static Site
+
+```shell
+example.net {
+        redir https://www.example.net{uri} permanent
+}
+
+www.example.net {
+        root * /var/www/example-net
+        file_server
+
+        encode zstd gzip
+
+        try_files {path} {path}.html {path}/index.html
+
+        header {
+                Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+                X-Content-Type-Options "nosniff"
+                X-Frame-Options "DENY"
+                Referrer-Policy "strict-origin-when-cross-origin"
+        }
+
+        @static {
+                path *.css *.js *.png *.jpg *.jpeg *.gif *.svg *.ico *.woff *.woff2
+        }
+        header @static Cache-Control "public, max-age=31536000"
+
+        @html {
+                path *.html
+        }
+        header @html Cache-Control "public, max-age=300, must-revalidate"
+}
+```
+
+## Caddyfile Snippet - Reverse Proxy
+
+```shell
+none
+```
