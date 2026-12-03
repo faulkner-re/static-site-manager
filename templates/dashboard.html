@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <meta name="refresh-seconds" content="{{ refresh_seconds }}">
+  <title>Dashboard - FRE Static Site Manager</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='main.js') }}" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>FRE Static Site Manager</h1>
+    <div class="topbar-actions">
+      <span>{{ user }}</span>
+      <button type="button" id="refresh-button">Refresh</button>
+      <form method="post" action="{{ url_for('logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit">Sign out</button>
+      </form>
+    </div>
+  </header>
+
+  <p id="message" class="message" role="status" hidden></p>
+
+  <main class="grid">
+    <section class="panel">
+      <h2>Caddy service</h2>
+      <p>Status: <strong id="caddy-status" class="badge">unknown</strong></p>
+      <div class="button-row">
+        <button type="button" data-caddy-action="start">Start</button>
+        <button type="button" data-caddy-action="stop">Stop</button>
+        <button type="button" data-caddy-action="reload">Reload</button>
+        <button type="button" id="view-caddyfile">View Caddyfile</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>System</h2>
+      <dl class="stats">
+        <dt>CPU</dt><dd id="stat-cpu">-</dd>
+        <dt>Memory</dt><dd id="stat-memory">-</dd>
+        <dt>Disk available</dt><dd id="stat-disk">-</dd>
+      </dl>
+      <p class="muted">Updated <span id="updated-at">never</span></p>
+    </section>
+
+    <section class="panel wide">
+      <h2>Add domain</h2>
+      <form id="add-site-form">
+        <label for="site-domains">Domains (comma or space separated; first one names the site)</label>
+        <input id="site-domains" name="domains" type="text" placeholder="grhost.net, www.grhost.net, blog.grhost.net" maxlength="1000" required>
+        <label for="site-type">Type</label>
+        <select id="site-type" name="site_type">
+          <option value="static">file_server (static site)</option>
+          <option value="reverse_proxy">reverse_proxy</option>
+        </select>
+        <div id="upstream-row" hidden>
+          <label for="site-upstream">Upstream (host:port)</label>
+          <input id="site-upstream" name="upstream" type="text" placeholder="127.0.0.1:8080" maxlength="260">
+        </div>
+        <button type="submit">Add</button>
+      </form>
+    </section>
+
+    <section class="panel wide">
+      <h2>Managed sites</h2>
+      <table>
+        <thead><tr><th>ID</th><th>Type</th><th>Domains</th><th></th></tr></thead>
+        <tbody id="sites-body"><tr><td colspan="4" class="muted">Loading...</td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="panel wide">
+      <h2>Recent log lines</h2>
+      <pre id="log-output" class="log">-</pre>
+    </section>
+  </main>
+
+  <dialog id="caddyfile-dialog">
+    <h2>Caddyfile</h2>
+    <pre id="caddyfile-content" class="log"></pre>
+    <button type="button" id="close-caddyfile">Close</button>
+  </dialog>
+</body>
+</html>
