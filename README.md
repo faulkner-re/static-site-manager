@@ -109,3 +109,20 @@ example.com, www.example.com {
 	}
 }
 ```
+
+## Running
+
+```shell
+python3 -m venv venv && venv/bin/pip install -r requirements.txt
+cp .env.example .env   # set SSM_SECRET_KEY; load it with systemd EnvironmentFile=
+venv/bin/python app.py
+```
+
+Settings live in `config.ini`. The app binds to loopback; proxy your manager subdomain to it from Caddy.
+
+Host prerequisites for the unprivileged service user:
+
+- Write access to the Caddyfile, `web_root`, and `backup_dir`.
+- Passwordless sudo limited to `systemctl start|stop|reload caddy`.
+- Managed sites are wrapped in `# BEGIN/END fre-ssm` markers; nothing else in the Caddyfile is modified.
+- Every Caddyfile change is backed up, validated with `caddy validate`, and rolled back on failure.
