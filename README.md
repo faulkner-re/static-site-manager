@@ -8,6 +8,7 @@ Manage your Caddy Webserver and Static Website Deployments from a simple GUI.
 - Minimal dependencies
 - Vanilla HTML5, CSS3, and JavaScript
 - All JavaScript in a single main.js
+- All styles in a single style.css
 - config via ini or yml
 - Very basic black, white, and grey design. No frameworks.
 - Login Page
