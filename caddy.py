@@ -24,6 +24,7 @@ LOGGER = logging.getLogger("ssm.caddy")
 
 SERVICE_ACTIONS = ("start", "stop", "reload")
 SITE_TYPES = ("static", "reverse_proxy")
+MARKER_SITE_TYPES = (*SITE_TYPES, "redirect")
 COMMAND_TIMEOUT_SECONDS = 30
 MAX_CADDYFILE_BYTES = 1_000_000
 MAX_ERROR_CHARS = 600
@@ -156,6 +157,25 @@ def render_static_block(site_id: str, domains: tuple[str, ...], web_root: Path) 
     )
 
 
+def render_redirect_block(site_id: str, domain: str) -> str:
+    """Render a permanent redirect from an apex domain to its www counterpart.
+
+    Args:
+        site_id: Site identifier.
+        domain: Validated apex domain.
+
+    Returns:
+        Caddyfile text including begin/end markers.
+    """
+    return (
+        f"# BEGIN fre-ssm id={site_id} type=redirect domains={domain}\n"
+        f"{domain} {{\n"
+        f"\tredir https://www.{domain}{{uri}} permanent\n"
+        "}\n"
+        f"# END fre-ssm id={site_id}\n"
+    )
+
+
 def render_reverse_proxy_block(site_id: str, domains: tuple[str, ...], upstream: str, log_dir: Path) -> str:
     """Render the reverse proxy template.
 
@@ -225,7 +245,7 @@ def find_managed_blocks(lines: list[str]) -> list[tuple[ManagedSite, int, int]]:
         if match is None:
             continue
         kind, site_id, site_type, domain_text = match.groups()
-        if kind == "BEGIN" and site_type in SITE_TYPES and domain_text:
+        if kind == "BEGIN" and site_type in MARKER_SITE_TYPES and domain_text:
             open_site = ManagedSite(site_id, site_type, tuple(domain_text.split(",")))
             open_index = index
         elif kind == "END" and open_site is not None and open_site.site_id == site_id:
@@ -345,20 +365,20 @@ class CaddyManager:
         return [site for site, _start, _end in find_managed_blocks(lines)]
 
     def add_site(
-        self, raw_domain: str, site_type: str, raw_upstream: str = "", include_www: bool = False
+        self, raw_domain: str, site_type: str, raw_upstream: str = "", redirect_to_www: bool = False
     ) -> list[ManagedSite]:
         """Append managed site blocks, validate them, and roll back on failure.
 
-        Each site gets its own block and, for static sites, its own web root
-        named after the domain (``grhost.net`` -> ``grhost-net``). For a static
-        apex domain, ``include_www`` also creates an independent ``www.`` site
-        (``www-grhost-net``).
+        Static sites get a web root named after the domain (``grhost.net`` ->
+        ``grhost-net``). With ``redirect_to_www`` on a static apex domain, only
+        the ``www.`` site is built (``www-grhost-net``) and the apex domain
+        permanently redirects to it.
 
         Args:
             raw_domain: A single domain.
             site_type: ``static`` or ``reverse_proxy``.
             raw_upstream: ``host:port`` target, required for reverse proxies.
-            include_www: Also create the ``www.`` site (static apex domains only).
+            redirect_to_www: Serve from ``www.`` and redirect the apex to it (static apex domains only).
 
         Returns:
             The created sites.
@@ -369,11 +389,16 @@ class CaddyManager:
         if site_type not in SITE_TYPES:
             raise CaddyError("Unknown site type.")
         domain = normalize_domain(raw_domain)
-        if include_www and not (site_type == "static" and is_apex_domain(domain)):
-            raise CaddyError("The www option is only available for static root domains.")
+        if redirect_to_www and not (site_type == "static" and is_apex_domain(domain)):
+            raise CaddyError("The www redirect is only available for static root domains.")
         upstream = validate_upstream(raw_upstream) if site_type == "reverse_proxy" else ""
-        domains = [domain, f"www.{domain}"] if include_www else [domain]
-        sites = [ManagedSite(site_id_for(name), site_type, (name,)) for name in domains]
+        if redirect_to_www:
+            sites = [
+                ManagedSite(site_id_for(domain), "redirect", (domain,)),
+                ManagedSite(site_id_for(f"www.{domain}"), "static", (f"www.{domain}",)),
+            ]
+        else:
+            sites = [ManagedSite(site_id_for(domain), site_type, (domain,))]
         blocks = [self._render_block(site, upstream) for site in sites]
 
         with self._edit_lock:
@@ -384,16 +409,18 @@ class CaddyManager:
             conflicts = [site.domains[0] for site in sites if site.domains[0] in taken or site.site_id in existing_ids]
             if conflicts:
                 raise CaddyError(f"Already configured: {', '.join(conflicts)}")
-            if site_type == "static":
-                for site in sites:
+            for site in sites:
+                if site.site_type == "static":
                     self._create_web_root(site.site_id)
             separator = "" if original.endswith("\n") or not original else "\n"
             self._apply(original, original + separator + "".join(f"\n{block}" for block in blocks))
         for site in sites:
-            LOGGER.info("site_added id=%s type=%s domain=%s", site.site_id, site_type, site.domains[0])
+            LOGGER.info("site_added id=%s type=%s domain=%s", site.site_id, site.site_type, site.domains[0])
         return sites
 
     def _render_block(self, site: ManagedSite, upstream: str) -> str:
+        if site.site_type == "redirect":
+            return render_redirect_block(site.site_id, site.domains[0])
         if site.site_type == "static":
             return render_static_block(site.site_id, site.domains, self._settings.web_root)
         return render_reverse_proxy_block(site.site_id, site.domains, upstream, self._settings.site_log_dir)

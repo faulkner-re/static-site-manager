@@ -198,7 +198,7 @@ def _register_dashboard_routes(app: Flask, settings: Settings, caddy: CaddyManag
                 str(payload.get("domain", "")),
                 str(payload.get("site_type", "")),
                 str(payload.get("upstream", "")),
-                payload.get("include_www") is True,
+                payload.get("redirect_to_www") is True,
             )
         except CaddyError as error:
             LOGGER.warning("site_add_rejected user=%s error=%s", session["user"], error)

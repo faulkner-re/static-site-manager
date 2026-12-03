@@ -138,7 +138,7 @@ document.getElementById("add-site-form").addEventListener("submit", async (event
       domain: form.elements.domain.value,
       site_type: form.elements.site_type.value,
       upstream: form.elements.upstream.value,
-      include_www: form.elements.include_www.checked,
+      redirect_to_www: form.elements.redirect_to_www.checked,
     });
     form.reset();
     toggleFormOptions();
