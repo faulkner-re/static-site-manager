@@ -64,5 +64,47 @@ www.example.net {
 ## Caddyfile Snippet - Reverse Proxy
 
 ```shell
-none
+example.com, www.example.com {
+	# Canonicalize www
+	@www host www.example.com
+	redir @www https://example.com{uri} permanent
+
+	encode zstd gzip
+
+	# Block common attack surface
+	@blocked {
+		path /xmlrpc.php /wp-config.php /readme.html /license.txt
+		path_regexp uploads_php ^/wp-content/uploads/.*\.php$
+		path /.git* /.env* /wp-content/debug.log
+	}
+	respond @blocked 403
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+		-X-Powered-By
+	}
+
+	request_body {
+		max_size 64MB
+	}
+
+	reverse_proxy wordpress:80 {
+		# Caddy sets X-Forwarded-For/Proto/Host by default
+		health_uri /wp-login.php
+		health_interval 30s
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 60s
+		}
+	}
+
+	log {
+		output file /var/log/caddy/example.com.log
+	}
+}
 ```
