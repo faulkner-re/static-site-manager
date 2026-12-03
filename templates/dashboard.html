@@ -49,13 +49,16 @@
     <section class="panel wide">
       <h2>Add domain</h2>
       <form id="add-site-form">
-        <label for="site-domains">Domains (comma or space separated; first one names the site)</label>
-        <input id="site-domains" name="domains" type="text" placeholder="grhost.net, www.grhost.net, blog.grhost.net" maxlength="1000" required>
+        <label for="site-domain">Domain (root or subdomain; the web root is named after it, e.g. blog-grhost-net)</label>
+        <input id="site-domain" name="domain" type="text" placeholder="grhost.net or blog.grhost.net" maxlength="253" required>
         <label for="site-type">Type</label>
         <select id="site-type" name="site_type">
           <option value="static">file_server (static site)</option>
           <option value="reverse_proxy">reverse_proxy</option>
         </select>
+        <div id="www-row" hidden>
+          <label><input id="site-www" name="include_www" type="checkbox"> Also create www site (www-<span id="www-example">domain</span>)</label>
+        </div>
         <div id="upstream-row" hidden>
           <label for="site-upstream">Upstream (host:port)</label>
           <input id="site-upstream" name="upstream" type="text" placeholder="127.0.0.1:8080" maxlength="260">

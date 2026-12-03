@@ -25,7 +25,6 @@ LOGGER = logging.getLogger("ssm.caddy")
 SERVICE_ACTIONS = ("start", "stop", "reload")
 SITE_TYPES = ("static", "reverse_proxy")
 COMMAND_TIMEOUT_SECONDS = 30
-MAX_DOMAINS_PER_SITE = 10
 MAX_CADDYFILE_BYTES = 1_000_000
 MAX_ERROR_CHARS = 600
 
@@ -50,28 +49,36 @@ class ManagedSite:
     domains: tuple[str, ...]
 
 
-def normalize_domains(raw_domains: str) -> tuple[str, ...]:
-    """Split, lowercase, validate, and de-duplicate a domain list.
+def normalize_domain(raw_domain: str) -> str:
+    """Lowercase and validate a single domain name.
 
     Args:
-        raw_domains: Domains separated by commas, spaces, or newlines.
+        raw_domain: User-supplied domain, e.g. ``grhost.net`` or ``blog.grhost.net``.
 
     Returns:
-        The validated domains in submitted order.
+        The validated domain.
 
     Raises:
-        CaddyError: If the list is empty, too long, or contains an invalid name.
+        CaddyError: If the domain is empty or invalid.
     """
-    candidates = [item.strip().lower() for item in re.split(r"[,\s]+", raw_domains) if item.strip()]
-    domains = tuple(dict.fromkeys(candidates))
-    if not domains:
-        raise CaddyError("Enter at least one domain.")
-    if len(domains) > MAX_DOMAINS_PER_SITE:
-        raise CaddyError(f"A site may have at most {MAX_DOMAINS_PER_SITE} domains.")
-    for domain in domains:
-        if len(domain) > 253 or not DOMAIN_RE.match(domain):
-            raise CaddyError(f"Invalid domain: {domain[:80]}")
-    return domains
+    domain = raw_domain.strip().lower()
+    if not domain:
+        raise CaddyError("Enter a domain.")
+    if len(domain) > 253 or not DOMAIN_RE.match(domain):
+        raise CaddyError(f"Invalid domain: {domain[:80]}")
+    return domain
+
+
+def is_apex_domain(domain: str) -> bool:
+    """Return True for a root (apex) domain such as ``grhost.net``.
+
+    Only two-label names count as apex; multi-part public suffixes such as
+    ``example.co.uk`` are treated as subdomains.
+
+    Args:
+        domain: A validated domain.
+    """
+    return domain.count(".") == 1
 
 
 def site_id_for(domain: str) -> str:
@@ -337,43 +344,59 @@ class CaddyManager:
         lines = self.read_caddyfile().splitlines()
         return [site for site, _start, _end in find_managed_blocks(lines)]
 
-    def add_site(self, raw_domains: str, site_type: str, raw_upstream: str = "") -> ManagedSite:
-        """Append a managed site block, validate it, and roll back on failure.
+    def add_site(
+        self, raw_domain: str, site_type: str, raw_upstream: str = "", include_www: bool = False
+    ) -> list[ManagedSite]:
+        """Append managed site blocks, validate them, and roll back on failure.
+
+        Each site gets its own block and, for static sites, its own web root
+        named after the domain (``grhost.net`` -> ``grhost-net``). For a static
+        apex domain, ``include_www`` also creates an independent ``www.`` site
+        (``www-grhost-net``).
 
         Args:
-            raw_domains: Domains separated by commas or whitespace.
+            raw_domain: A single domain.
             site_type: ``static`` or ``reverse_proxy``.
             raw_upstream: ``host:port`` target, required for reverse proxies.
+            include_www: Also create the ``www.`` site (static apex domains only).
 
         Returns:
-            The created site.
+            The created sites.
 
         Raises:
             CaddyError: On invalid input, conflicts, or validation failure.
         """
         if site_type not in SITE_TYPES:
             raise CaddyError("Unknown site type.")
-        domains = normalize_domains(raw_domains)
-        site_id = site_id_for(domains[0])
-        if site_type == "static":
-            block = render_static_block(site_id, domains, self._settings.web_root)
-        else:
-            upstream = validate_upstream(raw_upstream)
-            block = render_reverse_proxy_block(site_id, domains, upstream, self._settings.site_log_dir)
+        domain = normalize_domain(raw_domain)
+        if include_www and not (site_type == "static" and is_apex_domain(domain)):
+            raise CaddyError("The www option is only available for static root domains.")
+        upstream = validate_upstream(raw_upstream) if site_type == "reverse_proxy" else ""
+        domains = [domain, f"www.{domain}"] if include_www else [domain]
+        sites = [ManagedSite(site_id_for(name), site_type, (name,)) for name in domains]
+        blocks = [self._render_block(site, upstream) for site in sites]
 
         with self._edit_lock:
             original = self.read_caddyfile()
             lines = original.splitlines()
             taken = find_site_addresses(lines)
-            conflicts = [domain for domain in domains if domain in taken]
-            if conflicts or any(site.site_id == site_id for site, _s, _e in find_managed_blocks(lines)):
-                raise CaddyError(f"Already configured: {', '.join(conflicts) or site_id}")
+            existing_ids = {site.site_id for site, _s, _e in find_managed_blocks(lines)}
+            conflicts = [site.domains[0] for site in sites if site.domains[0] in taken or site.site_id in existing_ids]
+            if conflicts:
+                raise CaddyError(f"Already configured: {', '.join(conflicts)}")
             if site_type == "static":
-                self._create_web_root(site_id)
+                for site in sites:
+                    self._create_web_root(site.site_id)
             separator = "" if original.endswith("\n") or not original else "\n"
-            self._apply(original, f"{original}{separator}\n{block}")
-        LOGGER.info("site_added id=%s type=%s domains=%s", site_id, site_type, ",".join(domains))
-        return ManagedSite(site_id, site_type, domains)
+            self._apply(original, original + separator + "".join(f"\n{block}" for block in blocks))
+        for site in sites:
+            LOGGER.info("site_added id=%s type=%s domain=%s", site.site_id, site_type, site.domains[0])
+        return sites
+
+    def _render_block(self, site: ManagedSite, upstream: str) -> str:
+        if site.site_type == "static":
+            return render_static_block(site.site_id, site.domains, self._settings.web_root)
+        return render_reverse_proxy_block(site.site_id, site.domains, upstream, self._settings.site_log_dir)
 
     def remove_site(self, site_id: str) -> None:
         """Remove a managed block by id, validating and rolling back on failure.

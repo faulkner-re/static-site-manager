@@ -194,16 +194,18 @@ def _register_dashboard_routes(app: Flask, settings: Settings, caddy: CaddyManag
     def add_site() -> Any:
         payload = request.get_json(silent=True) or {}
         try:
-            site = caddy.add_site(
-                str(payload.get("domains", "")),
+            sites = caddy.add_site(
+                str(payload.get("domain", "")),
                 str(payload.get("site_type", "")),
                 str(payload.get("upstream", "")),
+                payload.get("include_www") is True,
             )
         except CaddyError as error:
             LOGGER.warning("site_add_rejected user=%s error=%s", session["user"], error)
             return caddy_error_response(error)
-        LOGGER.info("site_add user=%s id=%s", session["user"], site.site_id)
-        return jsonify(message=f"Added {site.site_id}. Reload Caddy to apply."), 201
+        site_ids = ", ".join(site.site_id for site in sites)
+        LOGGER.info("site_add user=%s ids=%s", session["user"], site_ids)
+        return jsonify(message=f"Added {site_ids}. Reload Caddy to apply."), 201
 
     @app.delete("/api/sites/<site_id>")
     @_login_required

@@ -105,12 +105,23 @@ async function removeSite(siteId) {
   await refresh();
 }
 
-function toggleUpstream() {
-  document.getElementById("upstream-row").hidden = siteTypeSelect.value !== "reverse_proxy";
+function isApexDomain(domain) {
+  return domain.trim().split(".").length === 2;
+}
+
+function toggleFormOptions() {
+  const domain = document.getElementById("site-domain").value;
+  const isStatic = siteTypeSelect.value === "static";
+  document.getElementById("upstream-row").hidden = isStatic;
+  const showWww = isStatic && isApexDomain(domain);
+  document.getElementById("www-row").hidden = !showWww;
+  document.getElementById("site-www").checked = showWww && document.getElementById("site-www").checked;
+  document.getElementById("www-example").textContent = domain.trim().toLowerCase().replaceAll(".", "-") || "domain";
 }
 
 document.getElementById("refresh-button").addEventListener("click", refresh);
-siteTypeSelect.addEventListener("change", toggleUpstream);
+siteTypeSelect.addEventListener("change", toggleFormOptions);
+document.getElementById("site-domain").addEventListener("input", toggleFormOptions);
 
 for (const button of document.querySelectorAll("[data-caddy-action]")) {
   button.addEventListener("click", () =>
@@ -124,12 +135,13 @@ document.getElementById("add-site-form").addEventListener("submit", async (event
   const submitButton = form.querySelector("button[type=submit]");
   await runAction(submitButton, async () => {
     const result = await apiRequest("/api/sites", "POST", {
-      domains: form.elements.domains.value,
+      domain: form.elements.domain.value,
       site_type: form.elements.site_type.value,
       upstream: form.elements.upstream.value,
+      include_www: form.elements.include_www.checked,
     });
     form.reset();
-    toggleUpstream();
+    toggleFormOptions();
     return result;
   });
 });
